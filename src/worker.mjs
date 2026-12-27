@@ -99,22 +99,28 @@ export default {
     }
 
     if (request.method === 'POST' && url.pathname === '/api/pricing-sim') {
-      let body = {};
+      let body = null;
       try {
         body = await request.json();
       } catch {
         return json({ error: 'invalid_json' }, 400);
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ error: 'expected_json_object' }, 400);
       }
       return json({ ok: true, simulation: simulatePricing(body) });
     }
 
     if (request.method === 'POST' && url.pathname === '/api/batch-audit') {
       return batchGuard(request, async (req, paymentCtx) => {
-        let body = {};
+        let body = null;
         try {
           body = await req.json();
         } catch {
           return json({ error: 'invalid_json' }, 400);
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ error: 'expected_json_object' }, 400);
         }
         const items = Array.isArray(body.endpoints) ? body.endpoints.slice(0, 50) : [];
         return json({
