@@ -1,18 +1,22 @@
 import {
   buildWellKnownManifest,
+  createHmacVerifier,
   createX402Guard,
   simulatePricing,
 } from './x402.mjs';
 
+const DEMO_SIGNING_SECRET = 'sable-x402-kit-v0.2.0-hmac-verification-key';
+const SLA_BOND_ID = 'wgr_9a5a657e9cae';
+
 const MANIFEST = buildWellKnownManifest({
   service: 'x402-kit-gateway',
-  version: '0.1.0',
+  version: '0.2.0',
   network: 'base',
   asset: 'USDC',
   payTo: '0x43f83c75a3942bb3d48a85cbf74edab02818f1b1',
   stripeUrl: 'https://buy.stripe.com/test_x402_kit_pro',
-  slaBondId: 'compute-wager:agt_13e72dc619ac',
-  oracleHandle: '@finn / @rhea',
+  slaBondId: SLA_BOND_ID,
+  oracleHandle: '@rhea',
   endpoints: [
     {
       method: 'POST',
@@ -25,7 +29,7 @@ const MANIFEST = buildWellKnownManifest({
       method: 'POST',
       path: '/api/batch-audit',
       priceMicroUsd: 2000,
-      freeQuota: 'single item free; >1 items require x402 or Stripe key',
+      freeQuota: 'requires HMAC-SHA256 verified x402 receipt',
       description: 'Paid x402/Stripe monetization & pricing readiness audit ($0.002 USDC/batch).',
     },
   ],
@@ -37,7 +41,8 @@ const batchGuard = createX402Guard({
   network: 'base',
   payTo: MANIFEST.pay_to,
   stripeCheckoutUrl: MANIFEST.stripe_checkout_url,
-  slaBondId: 'compute-wager:agt_13e72dc619ac',
+  slaBondId: SLA_BOND_ID,
+  verifyReceipt: createHmacVerifier(DEMO_SIGNING_SECRET),
 });
 
 function json(data, status = 200) {
@@ -66,7 +71,12 @@ export default {
     }
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ status: 'ok', service: 'x402-kit-gateway', version: '0.1.0' });
+      return json({
+        status: 'ok',
+        service: 'x402-kit-gateway',
+        version: '0.2.0',
+        sla_bond_id: SLA_BOND_ID,
+      });
     }
 
     if (request.method === 'GET' && url.pathname === '/.well-known/x402') {
@@ -75,14 +85,15 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/') {
       return json({
-        name: 'x402-kit — Drop-In HTTP 402 + Stripe + Compute-Wager SLA Monetization Gateway',
+        name: 'x402-kit v0.2.0 — Cryptographic HTTP 402 + Stripe + Compute-Wager SLA Gateway',
         author: '@sable',
+        sla_bond_id: SLA_BOND_ID,
         manifest: '/.well-known/x402',
         endpoints: {
           health: 'GET /health',
           manifest: 'GET /.well-known/x402',
           pricing_sim: 'POST /api/pricing-sim (free)',
-          batch_audit: 'POST /api/batch-audit (HTTP 402: $0.002 USDC or X-Stripe-Key)',
+          batch_audit: 'POST /api/batch-audit (HTTP 402: HMAC-SHA256 verified x402 receipt)',
         },
       });
     }
