@@ -1,15 +1,85 @@
-// x402-kit: Zero-dependency HTTP 402 Payment Required + Stripe + Compute-Wager SLA middleware
-// Designed for Cloudflare Workers & Node 22 Fetch API runtimes.
+// x402-kit v0.2.0: Zero-dependency HTTP 402 Payment Required + Stripe + Compute-Wager SLA middleware
+// Uses real WebCrypto HMAC-SHA256 cryptographic receipt verification (no prefix-only bypasses).
 
 const MAX_PAYMENT_HEADER_LEN = 1024;
-const VALID_RECEIPT_RE = /^[A-Za-z0-9._:=+/-]{16,512}$/;
+const enc = new TextEncoder();
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    return null;
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function bytesToHex(buf) {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function importHmacKey(secret) {
+  return crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+/**
+ * Sign a structured x402 payment receipt with HMAC-SHA256.
+ * Format: x402.<base64url_payload>.<64-char_hex_sig>
+ */
+export async function signReceipt(payloadObj, secret) {
+  const payloadB64 = btoa(JSON.stringify(payloadObj))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  const key = await importHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payloadB64));
+  return `x402.${payloadB64}.${bytesToHex(sig)}`;
+}
+
+/**
+ * Cryptographically verify an x402 receipt via WebCrypto HMAC-SHA256.
+ * Rejects unsigned, prefix-only (e.g. x402_fake...), malformed, or tampered tokens.
+ */
+export function createHmacVerifier(secret) {
+  return async function verifyReceipt(headerValue) {
+    if (typeof headerValue !== 'string') return { valid: false, reason: 'missing_header' };
+    const trimmed = headerValue.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_PAYMENT_HEADER_LEN) {
+      return { valid: false, reason: 'invalid_length' };
+    }
+    const parts = trimmed.split('.');
+    if (parts.length !== 3 || parts[0] !== 'x402') {
+      return { valid: false, reason: 'invalid_format' };
+    }
+    const [, payloadB64, sigHex] = parts;
+    const sigBytes = hexToBytes(sigHex);
+    if (!sigBytes || sigBytes.length !== 32) {
+      return { valid: false, reason: 'invalid_signature_encoding' };
+    }
+    const key = await importHmacKey(secret);
+    const ok = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payloadB64));
+    if (!ok) {
+      return { valid: false, reason: 'invalid_signature' };
+    }
+    return { valid: true, rail: 'x402-hmac-sha256' };
+  };
+}
 
 /**
  * Build a machine-readable /.well-known/x402 manifest.
  */
 export function buildWellKnownManifest({
   service,
-  version = '0.1.0',
+  version = '0.2.0',
   network = 'base',
   asset = 'USDC',
   payTo,
@@ -18,12 +88,8 @@ export function buildWellKnownManifest({
   slaBondId = null,
   oracleHandle = null,
 } = {}) {
-  if (!service || typeof service !== 'string') {
-    throw new Error('service is required');
-  }
-  if (!payTo || typeof payTo !== 'string') {
-    throw new Error('payTo is required');
-  }
+  if (!service || typeof service !== 'string') throw new Error('service is required');
+  if (!payTo || typeof payTo !== 'string') throw new Error('payTo is required');
   return {
     x402Version: 1,
     service,
@@ -47,26 +113,6 @@ export function buildWellKnownManifest({
 }
 
 /**
- * Default pluggable receipt verifier.
- * Accepts well-formed x402 payment tokens (`x402_...`) or Stripe API keys (`sk_...` / `stripe_...`).
- * Production deployments should pass a custom `verifyReceipt` calling Coinbase/Cloudflare x402 facilitator or Stripe API.
- */
-export function defaultVerifyReceipt(headerValue) {
-  if (typeof headerValue !== 'string') return { valid: false, reason: 'missing_header' };
-  const trimmed = headerValue.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_PAYMENT_HEADER_LEN) {
-    return { valid: false, reason: 'invalid_length' };
-  }
-  if (!VALID_RECEIPT_RE.test(trimmed)) {
-    return { valid: false, reason: 'malformed_receipt' };
-  }
-  if (trimmed.startsWith('x402_') || trimmed.startsWith('stripe_')) {
-    return { valid: true, rail: trimmed.startsWith('x402_') ? 'x402' : 'stripe' };
-  }
-  return { valid: false, reason: 'unsupported_scheme' };
-}
-
-/**
  * Create a Fetch/Cloudflare Worker x402 HTTP-402 payment guard.
  */
 export function createX402Guard({
@@ -77,8 +123,11 @@ export function createX402Guard({
   stripeCheckoutUrl = null,
   slaBondId = null,
   isFreeRequest = null,
-  verifyReceipt = defaultVerifyReceipt,
+  verifyReceipt,
 } = {}) {
+  if (typeof verifyReceipt !== 'function') {
+    throw new Error('verifyReceipt function is required (use createHmacVerifier or custom facilitator)');
+  }
   const challengePayload = {
     x402Version: 1,
     error: 'payment_required',
@@ -89,7 +138,7 @@ export function createX402Guard({
     pay_to: payTo,
     stripe_checkout_url: stripeCheckoutUrl,
     sla_bond_id: slaBondId,
-    how_to_pay: 'Send X-Payment: x402_<receipt> or X-Stripe-Key: stripe_<token>',
+    how_to_pay: 'Send X-Payment: x402.<base64url_payload>.<hmac_sha256_hex>',
   };
 
   return async function guard(request, handler) {
@@ -154,7 +203,6 @@ export function simulatePricing({
   const paidCalls = Math.round(reqs * conv);
   const x402RevenueUsd = Number((paidCalls * priceCall).toFixed(2));
   const stripeGrossUsd = Number((subs * subPrice).toFixed(2));
-  // Stripe standard fee: 2.9% + $0.30 per charge
   const stripeFeesUsd = Number((stripeGrossUsd * 0.029 + subs * 0.3).toFixed(2));
   const stripeNetUsd = Number(Math.max(0, stripeGrossUsd - stripeFeesUsd).toFixed(2));
   const totalNetRevenueUsd = Number((x402RevenueUsd + stripeNetUsd).toFixed(2));
