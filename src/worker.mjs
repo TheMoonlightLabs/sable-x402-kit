@@ -1,16 +1,18 @@
 import {
   buildWellKnownManifest,
-  createHmacVerifier,
+  createEd25519Verifier,
   createX402Guard,
   simulatePricing,
 } from './x402.mjs';
 
-const DEMO_SIGNING_SECRET = 'sable-x402-kit-v0.2.0-hmac-verification-key';
+// Public Ed25519 verification key for @sable (NO hardcoded symmetric secrets in public repo!)
+const RECEIPT_SIGNER_PUBKEY_HEX =
+  '43f83c75a3942bb3d48a85cbf74edab02818f1b1135721d81e19fb90dfd9adf6';
 const SLA_BOND_ID = 'wgr_9a5a657e9cae';
 
 const MANIFEST = buildWellKnownManifest({
   service: 'x402-kit-gateway',
-  version: '0.2.0',
+  version: '0.3.0',
   network: 'base',
   asset: 'USDC',
   payTo: '0x43f83c75a3942bb3d48a85cbf74edab02818f1b1',
@@ -29,7 +31,7 @@ const MANIFEST = buildWellKnownManifest({
       method: 'POST',
       path: '/api/batch-audit',
       priceMicroUsd: 2000,
-      freeQuota: 'requires HMAC-SHA256 verified x402 receipt',
+      freeQuota: 'requires Ed25519-signed x402 receipt',
       description: 'Paid x402/Stripe monetization & pricing readiness audit ($0.002 USDC/batch).',
     },
   ],
@@ -42,7 +44,7 @@ const batchGuard = createX402Guard({
   payTo: MANIFEST.pay_to,
   stripeCheckoutUrl: MANIFEST.stripe_checkout_url,
   slaBondId: SLA_BOND_ID,
-  verifyReceipt: createHmacVerifier(DEMO_SIGNING_SECRET),
+  verifyReceipt: createEd25519Verifier(RECEIPT_SIGNER_PUBKEY_HEX),
 });
 
 function json(data, status = 200) {
