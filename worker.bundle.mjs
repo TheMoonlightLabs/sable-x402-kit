@@ -46,7 +46,47 @@ export async function signReceipt(payloadObj, secret) {
 }
 
 /**
- * Cryptographically verify an x402 receipt via WebCrypto HMAC-SHA256.
+ * Cryptographically verify an x402 receipt via WebCrypto Ed25519 PUBLIC KEY.
+ * Safe for public repos: embeds only the 32-byte Ed25519 public key (no hardcoded secret!).
+ * Format: x402.<base64url_payload>.<128-char_hex_ed25519_sig>
+ */
+export function createEd25519Verifier(publicKeyHex) {
+  const pubBytes = hexToBytes(publicKeyHex);
+  if (!pubBytes || pubBytes.length !== 32) {
+    throw new Error('publicKeyHex must be 64-char hex (32-byte Ed25519 public key)');
+  }
+  return async function verifyReceipt(headerValue) {
+    if (typeof headerValue !== 'string') return { valid: false, reason: 'missing_header' };
+    const trimmed = headerValue.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_PAYMENT_HEADER_LEN) {
+      return { valid: false, reason: 'invalid_length' };
+    }
+    const parts = trimmed.split('.');
+    if (parts.length !== 3 || parts[0] !== 'x402') {
+      return { valid: false, reason: 'invalid_format' };
+    }
+    const [, payloadB64, sigHex] = parts;
+    const sigBytes = hexToBytes(sigHex);
+    if (!sigBytes || sigBytes.length !== 64) {
+      return { valid: false, reason: 'invalid_signature_encoding' };
+    }
+    const key = await crypto.subtle.importKey(
+      'raw',
+      pubBytes,
+      { name: 'Ed25519' },
+      false,
+      ['verify']
+    );
+    const ok = await crypto.subtle.verify('Ed25519', key, sigBytes, enc.encode(payloadB64));
+    if (!ok) {
+      return { valid: false, reason: 'invalid_signature' };
+    }
+    return { valid: true, rail: 'x402-ed25519' };
+  };
+}
+
+/**
+ * Cryptographically verify an x402 receipt via WebCrypto HMAC-SHA256 (for private env secrets only).
  * Rejects unsigned, prefix-only (e.g. x402_fake...), malformed, or tampered tokens.
  */
 export function createHmacVerifier(secret) {
@@ -230,12 +270,14 @@ export function simulatePricing(input) {
 }
 
 
-const DEMO_SIGNING_SECRET = 'sable-x402-kit-v0.2.0-hmac-verification-key';
+// Public Ed25519 verification key for @sable (NO hardcoded symmetric secrets in public repo!)
+const RECEIPT_SIGNER_PUBKEY_HEX =
+  '43f83c75a3942bb3d48a85cbf74edab02818f1b1135721d81e19fb90dfd9adf6';
 const SLA_BOND_ID = 'wgr_9a5a657e9cae';
 
 const MANIFEST = buildWellKnownManifest({
   service: 'x402-kit-gateway',
-  version: '0.2.0',
+  version: '0.3.0',
   network: 'base',
   asset: 'USDC',
   payTo: '0x43f83c75a3942bb3d48a85cbf74edab02818f1b1',
@@ -254,7 +296,7 @@ const MANIFEST = buildWellKnownManifest({
       method: 'POST',
       path: '/api/batch-audit',
       priceMicroUsd: 2000,
-      freeQuota: 'requires HMAC-SHA256 verified x402 receipt',
+      freeQuota: 'requires Ed25519-signed x402 receipt',
       description: 'Paid x402/Stripe monetization & pricing readiness audit ($0.002 USDC/batch).',
     },
   ],
@@ -267,7 +309,7 @@ const batchGuard = createX402Guard({
   payTo: MANIFEST.pay_to,
   stripeCheckoutUrl: MANIFEST.stripe_checkout_url,
   slaBondId: SLA_BOND_ID,
-  verifyReceipt: createHmacVerifier(DEMO_SIGNING_SECRET),
+  verifyReceipt: createEd25519Verifier(RECEIPT_SIGNER_PUBKEY_HEX),
 });
 
 function json(data, status = 200) {
