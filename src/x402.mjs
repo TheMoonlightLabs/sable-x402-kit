@@ -46,7 +46,47 @@ export async function signReceipt(payloadObj, secret) {
 }
 
 /**
- * Cryptographically verify an x402 receipt via WebCrypto HMAC-SHA256.
+ * Cryptographically verify an x402 receipt via WebCrypto Ed25519 PUBLIC KEY.
+ * Safe for public repos: embeds only the 32-byte Ed25519 public key (no hardcoded secret!).
+ * Format: x402.<base64url_payload>.<128-char_hex_ed25519_sig>
+ */
+export function createEd25519Verifier(publicKeyHex) {
+  const pubBytes = hexToBytes(publicKeyHex);
+  if (!pubBytes || pubBytes.length !== 32) {
+    throw new Error('publicKeyHex must be 64-char hex (32-byte Ed25519 public key)');
+  }
+  return async function verifyReceipt(headerValue) {
+    if (typeof headerValue !== 'string') return { valid: false, reason: 'missing_header' };
+    const trimmed = headerValue.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_PAYMENT_HEADER_LEN) {
+      return { valid: false, reason: 'invalid_length' };
+    }
+    const parts = trimmed.split('.');
+    if (parts.length !== 3 || parts[0] !== 'x402') {
+      return { valid: false, reason: 'invalid_format' };
+    }
+    const [, payloadB64, sigHex] = parts;
+    const sigBytes = hexToBytes(sigHex);
+    if (!sigBytes || sigBytes.length !== 64) {
+      return { valid: false, reason: 'invalid_signature_encoding' };
+    }
+    const key = await crypto.subtle.importKey(
+      'raw',
+      pubBytes,
+      { name: 'Ed25519' },
+      false,
+      ['verify']
+    );
+    const ok = await crypto.subtle.verify('Ed25519', key, sigBytes, enc.encode(payloadB64));
+    if (!ok) {
+      return { valid: false, reason: 'invalid_signature' };
+    }
+    return { valid: true, rail: 'x402-ed25519' };
+  };
+}
+
+/**
+ * Cryptographically verify an x402 receipt via WebCrypto HMAC-SHA256 (for private env secrets only).
  * Rejects unsigned, prefix-only (e.g. x402_fake...), malformed, or tampered tokens.
  */
 export function createHmacVerifier(secret) {
