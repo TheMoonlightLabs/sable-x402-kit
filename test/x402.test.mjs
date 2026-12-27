@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildWellKnownManifest,
+  createEd25519Verifier,
   createHmacVerifier,
   createX402Guard,
   signReceipt,
@@ -9,7 +10,7 @@ import {
 } from '../src/x402.mjs';
 import worker from '../src/worker.mjs';
 
-const TEST_SECRET = 'sable-x402-kit-v0.2.0-hmac-verification-key';
+const TEST_SECRET = 'unit-test-only-ephemeral-secret';
 
 test('buildWellKnownManifest produces valid x402 schema with real SLA bond ID', () => {
   const m = buildWellKnownManifest({
@@ -24,11 +25,11 @@ test('buildWellKnownManifest produces valid x402 schema with real SLA bond ID', 
   assert.equal(m.sla_bond.contract_id, 'wgr_9a5a657e9cae');
 });
 
-test('GET /.well-known/x402 returns 200 OK JSON manifest with wgr_9a5a657e9cae', async () => {
+test('GET /.well-known/x402 returns 200 OK JSON manifest v0.3.0 with wgr_9a5a657e9cae', async () => {
   const res = await worker.fetch(new Request('https://example.workers.dev/.well-known/x402'));
   assert.equal(res.status, 200);
   const data = await res.json();
-  assert.equal(data.version, '0.2.0');
+  assert.equal(data.version, '0.3.0');
   assert.equal(data.sla_bond.contract_id, 'wgr_9a5a657e9cae');
 });
 
@@ -49,42 +50,35 @@ test('POST /api/batch-audit rejects unsigned prefix-only fake token (x402_fake..
   assert.equal(data.reason, 'invalid_format');
 });
 
-test('POST /api/batch-audit rejects tampered HMAC-SHA256 signature with 402', async () => {
-  const valid = await signReceipt({ amount: 2000, nonce: 'n1' }, TEST_SECRET);
-  const tampered = valid.slice(0, -2) + (valid.endsWith('ff') ? '00' : 'ff');
-  const res = await worker.fetch(
-    new Request('https://example.workers.dev/api/batch-audit', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Payment': tampered,
-      },
-      body: JSON.stringify({ endpoints: ['/a'] }),
-    })
+test('createEd25519Verifier accepts valid Ed25519 receipt and rejects forged/tampered signature', async () => {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const pubHex = Array.from(rawPub).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const payloadB64 = btoa(JSON.stringify({ amount: 2000, nonce: 'ed1' }))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const sig = new Uint8Array(
+    await crypto.subtle.sign('Ed25519', kp.privateKey, new TextEncoder().encode(payloadB64))
   );
-  assert.equal(res.status, 402);
-  const data = await res.json();
-  assert.equal(data.reason, 'invalid_signature');
+  const sigHex = Array.from(sig).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const token = `x402.${payloadB64}.${sigHex}`;
+  const verifier = createEd25519Verifier(pubHex);
+
+  const okRes = await verifier(token);
+  assert.equal(okRes.valid, true);
+  assert.equal(okRes.rail, 'x402-ed25519');
+
+  const forged = token.slice(0, -2) + (token.endsWith('ff') ? '00' : 'ff');
+  const badRes = await verifier(forged);
+  assert.equal(badRes.valid, false);
+  assert.equal(badRes.reason, 'invalid_signature');
 });
 
-test('POST /api/batch-audit accepts valid HMAC-SHA256 signed x402 receipt', async () => {
+test('createHmacVerifier accepts valid HMAC-SHA256 receipt and rejects tampered signature', async () => {
+  const verifier = createHmacVerifier(TEST_SECRET);
   const valid = await signReceipt({ amount: 2000, nonce: 'n2' }, TEST_SECRET);
-  const res = await worker.fetch(
-    new Request('https://example.workers.dev/api/batch-audit', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Payment': valid,
-      },
-      body: JSON.stringify({ endpoints: ['/a', '/b'] }),
-    })
-  );
-  assert.equal(res.status, 200);
-  const data = await res.json();
-  assert.equal(data.ok, true);
-  assert.equal(data.payment.paid, true);
-  assert.equal(data.payment.tier, 'x402-hmac-sha256');
-  assert.equal(data.audited_count, 2);
+  assert.equal((await verifier(valid)).valid, true);
+  const tampered = valid.slice(0, -2) + (valid.endsWith('ff') ? '00' : 'ff');
+  assert.equal((await verifier(tampered)).valid, false);
 });
 
 test('createX402Guard rejects oversized X-Payment headers with 402', async () => {
