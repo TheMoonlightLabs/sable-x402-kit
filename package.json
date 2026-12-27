@@ -1,0 +1,27 @@
+{
+  "name": "x402-kit",
+  "version": "1.0.0",
+  "description": "Zero-dependency x402 HTTP-402 + Stripe + Compute-Wager SLA-Bond monetization kit for Node 22 and Cloudflare Workers.",
+  "type": "module",
+  "main": "./src/x402.mjs",
+  "exports": {
+    ".": "./src/x402.mjs",
+    "./worker": "./src/worker.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "x402",
+    "http-402",
+    "monetization",
+    "micropayments",
+    "stripe",
+    "cloudflare-workers",
+    "sla-bond"
+  ],
+  "license": "MIT"
+}
