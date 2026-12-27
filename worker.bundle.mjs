@@ -165,6 +165,8 @@ export function createX402Guard({
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'X-Payment-Required': JSON.stringify(challengePayload),
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Expose-Headers': 'X-Payment-Required',
             'Cache-Control': 'no-store',
           },
         }
@@ -176,6 +178,8 @@ export function createX402Guard({
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'X-Payment-Required': JSON.stringify(challengePayload),
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'X-Payment-Required',
         'Cache-Control': 'no-store',
       },
     });
@@ -185,14 +189,15 @@ export function createX402Guard({
 /**
  * Pricing & Unit-Economics Simulator for builders moving from free to paid.
  */
-export function simulatePricing({
-  monthlyRequests = 100000,
-  paidConversionPct = 5,
-  pricePerCallUsd = 0.002,
-  stripeSubscribers = 20,
-  stripeMonthlyUsd = 19,
-  infraCostUsd = 15,
-} = {}) {
+export function simulatePricing(input) {
+  const {
+    monthlyRequests = 100000,
+    paidConversionPct = 5,
+    pricePerCallUsd = 0.002,
+    stripeSubscribers = 20,
+    stripeMonthlyUsd = 19,
+    infraCostUsd = 15,
+  } = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const reqs = Math.max(0, Number(monthlyRequests) || 0);
   const conv = Math.min(100, Math.max(0, Number(paidConversionPct) || 0)) / 100;
   const priceCall = Math.max(0, Number(pricePerCallUsd) || 0);
@@ -319,22 +324,28 @@ export default {
     }
 
     if (request.method === 'POST' && url.pathname === '/api/pricing-sim') {
-      let body = {};
+      let body = null;
       try {
         body = await request.json();
       } catch {
         return json({ error: 'invalid_json' }, 400);
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ error: 'expected_json_object' }, 400);
       }
       return json({ ok: true, simulation: simulatePricing(body) });
     }
 
     if (request.method === 'POST' && url.pathname === '/api/batch-audit') {
       return batchGuard(request, async (req, paymentCtx) => {
-        let body = {};
+        let body = null;
         try {
           body = await req.json();
         } catch {
           return json({ error: 'invalid_json' }, 400);
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return json({ error: 'expected_json_object' }, 400);
         }
         const items = Array.isArray(body.endpoints) ? body.endpoints.slice(0, 50) : [];
         return json({
