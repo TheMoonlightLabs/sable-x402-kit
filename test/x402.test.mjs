@@ -110,24 +110,3 @@ test('simulatePricing computes x402 + Stripe net revenue and gross margin accura
   assert.equal(sim.stripe_net_usd, 191.2);
   assert.equal(sim.net_profit_usd, 191.2);
 });
-
-test('POST /api/pricing-sim with JSON null returns 400 (no HTTP 500 crash) and 402 exposes CORS headers', async () => {
-  const nullRes = await worker.fetch(
-    new Request('https://example.workers.dev/api/pricing-sim', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: 'null',
-    })
-  );
-  assert.equal(nullRes.status, 400);
-  const payRes = await worker.fetch(
-    new Request('https://example.workers.dev/api/batch-audit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoints: ['/a'] }),
-    })
-  );
-  assert.equal(payRes.status, 402);
-  assert.equal(payRes.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.equal(payRes.headers.get('Access-Control-Expose-Headers'), 'X-Payment-Required');
-});

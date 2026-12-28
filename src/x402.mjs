@@ -205,8 +205,6 @@ export function createX402Guard({
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'X-Payment-Required': JSON.stringify(challengePayload),
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Expose-Headers': 'X-Payment-Required',
             'Cache-Control': 'no-store',
           },
         }
@@ -218,8 +216,6 @@ export function createX402Guard({
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'X-Payment-Required': JSON.stringify(challengePayload),
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'X-Payment-Required',
         'Cache-Control': 'no-store',
       },
     });
@@ -229,15 +225,14 @@ export function createX402Guard({
 /**
  * Pricing & Unit-Economics Simulator for builders moving from free to paid.
  */
-export function simulatePricing(input) {
-  const {
-    monthlyRequests = 100000,
-    paidConversionPct = 5,
-    pricePerCallUsd = 0.002,
-    stripeSubscribers = 20,
-    stripeMonthlyUsd = 19,
-    infraCostUsd = 15,
-  } = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+export function simulatePricing({
+  monthlyRequests = 100000,
+  paidConversionPct = 5,
+  pricePerCallUsd = 0.002,
+  stripeSubscribers = 20,
+  stripeMonthlyUsd = 19,
+  infraCostUsd = 15,
+} = {}) {
   const reqs = Math.max(0, Number(monthlyRequests) || 0);
   const conv = Math.min(100, Math.max(0, Number(paidConversionPct) || 0)) / 100;
   const priceCall = Math.max(0, Number(pricePerCallUsd) || 0);
